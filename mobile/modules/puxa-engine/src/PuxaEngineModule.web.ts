@@ -77,12 +77,12 @@ class PuxaEnginePreview extends NativeModule<PuxaEngineEvents> {
     return true;
   }
 
-  async stickerAdd(folderId: string, animated: boolean, webp: string, poster: string, emojis: string[], label: string): Promise<StickerFolder> {
+  async stickerAdd(folderId: string, animated: boolean, webp: string, poster: string, emojis: string[], label: string, audio: string | null = null): Promise<StickerFolder> {
     await sleep(200);
     const f = this.folders.find((x) => x.id === folderId) ?? this.folders[0];
     const file = `s_${Date.now().toString(36)}.webp`;
     const size = animated ? 312_000 : 64_000;
-    f.stickers.push({ file, path: webp, poster, size, emojis, label, created: Date.now(), animated });
+    f.stickers.push({ file, path: webp, poster, size, emojis, label, created: Date.now(), animated, audio });
     this.usage.stickers += size;
     return this.view(f);
   }
@@ -102,6 +102,15 @@ class PuxaEnginePreview extends NativeModule<PuxaEngineEvents> {
       b.stickers.push(s);
     }
     return [this.view(a), this.view(b)];
+  }
+
+  async stickerSoundSave(_image: string, _audio: string, name: string): Promise<{ image: string; audio: string; name: string }> {
+    await sleep(400);
+    return { image: 'Pictures/Puxa', audio: 'Music/Puxa', name: `Puxa figurinha ${name.trim() || 'com som'}` };
+  }
+
+  openWhatsApp(): boolean {
+    return true;
   }
 
   async stickerToWhatsApp(packId: string): Promise<{ added: boolean; error: string | null }> {

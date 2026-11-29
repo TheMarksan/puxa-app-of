@@ -93,6 +93,8 @@ export type StickerItem = {
   label: string;
   created: number;
   animated: boolean;
+  /** Som da figurinha (M4A de até 10 s), quando tem. */
+  audio?: string | null;
 };
 
 /**

@@ -8,6 +8,7 @@ import {
   nextTry,
   posterArgs,
   shapeWeight,
+  soundArgs,
   STILL_LIMIT,
   STILL_QUALITIES,
   stickerLayout,
@@ -15,6 +16,7 @@ import {
   textSpec,
   type StickerDesign,
   type StickerKind,
+  type StickerSound,
   type TextPng,
 } from './sticker';
 
@@ -38,10 +40,22 @@ export type StickerRequest = {
   start: number;
   duration: number;
   design: StickerDesign;
+  /** Som da figurinha (do vídeo ou outro áudio no lugar dele); sem o campo, sai sem som. */
+  sound?: StickerSound | null;
 };
 
 /** [soft]: nitidez do vídeo na animada (1 = inteira); [attempts]: quantas vezes o WebP foi montado. */
-export type StickerResult = { webp: string; poster: string; size: number; quality: number; fps: number | null; soft?: number; attempts: number };
+export type StickerResult = {
+  webp: string;
+  poster: string;
+  size: number;
+  quality: number;
+  fps: number | null;
+  soft?: number;
+  attempts: number;
+  /** M4A de até 10 s quando a figurinha tem som. */
+  audio?: string | null;
+};
 
 export class StickerError extends Error {
   code: string;
@@ -60,6 +74,25 @@ const check = (io: StickerIO) => {
  * baixando qualidade e quadros por segundo até caber no limite do WhatsApp.
  */
 export async function buildSticker(req: StickerRequest, io: StickerIO): Promise<StickerResult> {
+  const image = await buildImage(req, io);
+  if (!req.sound) return image;
+  check(io);
+  io.progress?.('Cortando o som…', null);
+  const audio = `${io.dir}/som.m4a`;
+  try {
+    await io.ffmpeg(soundArgs(req.sound, audio));
+  } catch (e) {
+    if ((e as StickerError).code === 'cancelled') throw e;
+    throw new StickerError(
+      'no_sound',
+      req.sound.source === 'video' ? 'Esse vídeo não tem som para a figurinha. Escolha outro áudio ou faça sem som.' : 'Não deu para usar esse áudio. Escolha outro arquivo.',
+    );
+  }
+  if (io.size(audio) <= 0) throw new StickerError('no_sound', 'O som da figurinha saiu vazio. Escolha outro trecho.');
+  return { ...image, audio };
+}
+
+async function buildImage(req: StickerRequest, io: StickerIO): Promise<StickerResult> {
   const { design: d } = req;
   const layout = stickerLayout(d, req.src);
   const at = (name: string) => `${io.dir}/${name}`;

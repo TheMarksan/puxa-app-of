@@ -43,7 +43,7 @@ export async function installPack(pack: Pack, onStep?: (done: number, total: num
 async function addTo(folderId: string, pack: Pack, s: Sticker): Promise<StickerFolder> {
   const webp = await imgFile(s.img);
   const poster = s.poster ? await imgFile(s.poster) : webp;
-  const f = await PuxaEngine.stickerAdd(folderId, pack.animated, webp, poster, s.emojis, s.id);
+  const f = await PuxaEngine.stickerAdd(folderId, pack.animated, webp, poster, s.emojis, s.id, null);
   putFolder(f);
   return f;
 }

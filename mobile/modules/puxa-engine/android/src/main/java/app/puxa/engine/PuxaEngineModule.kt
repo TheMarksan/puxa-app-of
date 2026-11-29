@@ -280,11 +280,39 @@ class PuxaEngineModule : Module() {
       }
     }
 
-    AsyncFunction("stickerAdd") Coroutine { folderId: String, animated: Boolean, webp: String, poster: String, emojis: List<String>, label: String ->
+    AsyncFunction("stickerAdd") Coroutine { folderId: String, animated: Boolean, webp: String, poster: String, emojis: List<String>, label: String, audio: String? ->
       withContext(Dispatchers.IO) {
-        val f = Stickers.add(context, folderId, animated, File(webp.removePrefix("file://")), File(poster.removePrefix("file://")), emojis, label)
+        val sound = audio?.takeIf { it.isNotBlank() }?.let { File(it.removePrefix("file://")) }
+        val f = Stickers.add(context, folderId, animated, File(webp.removePrefix("file://")), File(poster.removePrefix("file://")), emojis, label, sound)
         Stickers.toMap(context, f)
       }
+    }
+
+    // Figurinha com som: a imagem vai para a galeria (Pictures/Puxa) e o som para Music/Puxa, com o
+    // mesmo nome, onde o criador de figurinhas do WhatsApp encontra os dois
+    AsyncFunction("stickerSoundSave") Coroutine { image: String, audio: String, name: String ->
+      withContext(Dispatchers.IO) {
+        val base = cleanName(name)
+        val img = File(image.removePrefix("file://"))
+        val snd = File(audio.removePrefix("file://"))
+        mapOf(
+          "image" to saveMedia(img, "$base.png", "image/png", Environment.DIRECTORY_PICTURES),
+          "audio" to saveMedia(snd, "$base.m4a", "audio/mp4", Environment.DIRECTORY_MUSIC),
+          "name" to base,
+        )
+      }
+    }
+
+    // Abre o WhatsApp na lista de conversas (de lá a pessoa cria a figurinha com som)
+    Function("openWhatsApp") {
+      val ctx = context
+      val pkg = listOf("com.whatsapp", "com.whatsapp.w4b").firstOrNull { installed(ctx, it) }
+        ?: throw PuxaException("no_whatsapp", "O WhatsApp não está instalado neste aparelho.")
+      val intent = ctx.packageManager.getLaunchIntentForPackage(pkg)
+        ?: throw PuxaException("no_whatsapp", "Não deu para abrir o WhatsApp.")
+      val activity = appContext.currentActivity
+      if (activity != null) activity.startActivity(intent) else ctx.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+      true
     }
 
     AsyncFunction("stickerRemove") Coroutine { folderId: String, file: String ->
@@ -475,6 +503,46 @@ class PuxaEngineModule : Module() {
     val dir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "Puxa").apply { mkdirs() }
     file.copyTo(File(dir, filename), overwrite = true)
     return "Android/data/${context.packageName}/files/Download/Puxa"
+  }
+
+  /** Nome de arquivo legível e seguro: "Puxa figurinha <texto>". */
+  private fun cleanName(name: String): String {
+    val t = name.replace(Regex("[\\\\/:*?\"<>|\n\r\t]"), " ").replace(Regex("\\s+"), " ").trim().take(60)
+    return "Puxa figurinha " + (t.ifEmpty { "com som" }) + " " + java.lang.Long.toString(System.currentTimeMillis() % 1_000_000_000L, 36)
+  }
+
+  /**
+   * Salva na pasta pública do tipo (Pictures/Puxa, Music/Puxa) pelo MediaStore, sem permissão,
+   * no Android 10+. No 8 e 9 fica na pasta do app (o retorno diz onde).
+   */
+  private fun saveMedia(file: File, filename: String, mime: String, publicDir: String): String {
+    if (!file.exists() || file.length() == 0L) throw PuxaException("missing_file", "O arquivo não está mais no aparelho. Gere de novo.")
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      val resolver = context.contentResolver
+      val audio = mime.startsWith("audio")
+      val collection = if (audio) MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY) else MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+      val values = ContentValues().apply {
+        put(MediaStore.MediaColumns.DISPLAY_NAME, filename)
+        put(MediaStore.MediaColumns.MIME_TYPE, mime)
+        put(MediaStore.MediaColumns.RELATIVE_PATH, "$publicDir/Puxa")
+        put(MediaStore.MediaColumns.IS_PENDING, 1)
+        if (audio) put(MediaStore.Audio.Media.TITLE, filename.substringBeforeLast('.'))
+      }
+      val uri = resolver.insert(collection, values) ?: throw PuxaException("save_failed", "O Android não deixou salvar em $publicDir. Tente de novo.")
+      try {
+        resolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out) } } ?: throw PuxaException("save_failed", "O Android não deixou salvar em $publicDir. Tente de novo.")
+      } catch (e: Exception) {
+        resolver.delete(uri, null, null)
+        throw e
+      }
+      values.clear()
+      values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+      resolver.update(uri, values, null, null)
+      return "$publicDir/Puxa"
+    }
+    val dir = File(context.getExternalFilesDir(publicDir), "Puxa").apply { mkdirs() }
+    file.copyTo(File(dir, filename), overwrite = true)
+    return "Android/data/${context.packageName}/files/$publicDir/Puxa"
   }
 
   /**

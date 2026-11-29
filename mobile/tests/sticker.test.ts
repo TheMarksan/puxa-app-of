@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { ANIMATED_LIMIT, animatedArgs, baseArgs, betterTry, CANVAS, clampCorner, defaultDesign, firstTry, maskArgs, nextTry, shapeWeight, stickerLayout, textPlacement, type Try } from '../src/stickers/sticker';
+import { buildSticker, type StickerIO, type StickerRequest } from '../src/stickers/make';
+import { ANIMATED_LIMIT, animatedArgs, baseArgs, betterTry, CANVAS, clampCorner, clampSound, DEFAULT_SOUND, defaultDesign, firstTry, maskArgs, MAX_SOUND, MIN_SOUND, nextTry, shapeWeight, soundArgs, stickerLayout, textPlacement, type Try } from '../src/stickers/sticker';
 
 const landscape = { width: 1280, height: 720 };
 const portrait = { width: 720, height: 1280 };
@@ -159,4 +160,46 @@ test('vídeo sem tamanho conhecido não quebra a conta (usa no mínimo 2x2)', ()
   const l = stickerLayout(defaultDesign(), { width: 0, height: 0 });
   assert.ok(l.crop && l.crop.w > 0);
   assert.ok(Number.isFinite(l.content.radius));
+});
+
+test('som da figurinha: M4A de no máximo 10 s, começando no trecho, sem vídeo e sem estalo no fim', () => {
+  const args = soundArgs({ path: '/v.mp4', start: 12.5, duration: 14 }, '/som.m4a');
+  assert.equal(args[args.indexOf('-ss') + 1], '12.5');
+  assert.equal(args[args.indexOf('-t') + 1], String(MAX_SOUND));
+  assert.ok(args.includes('-vn'));
+  assert.equal(args[args.indexOf('-c:a') + 1], 'aac');
+  assert.match(args[args.indexOf('-af') + 1], /afade=t=out:st=9\.85:d=0\.15/);
+  assert.equal(args[args.length - 1], '/som.m4a');
+  // Trecho curto demais vira o mínimo; tempo negativo começa do zero
+  const short = soundArgs({ path: '/a.mp3', start: -2, duration: 0.1 }, '/s.m4a');
+  assert.equal(short[short.indexOf('-t') + 1], String(MIN_SOUND));
+  assert.equal(short[short.indexOf('-ss') + 1], '0');
+  assert.equal(clampSound(Number.NaN), DEFAULT_SOUND);
+});
+
+test('figurinha com som: o builder corta o som depois da imagem e devolve o M4A; sem som, não roda nada a mais', async () => {
+  const calls: string[][] = [];
+  const io: StickerIO = {
+    dir: '/w',
+    font: '/f.ttf',
+    ffmpeg: async (args) => {
+      calls.push(args);
+    },
+    size: (p) => (p.endsWith('.m4a') ? 40_000 : 50_000),
+    renderText: async () => ({ path: '/t.png', width: 10, height: 10 }),
+  };
+  const req: StickerRequest = { kind: 'still', src: { path: '/v.mp4', width: 1280, height: 720 }, start: 3, duration: 0, design: defaultDesign() };
+  const mute = await buildSticker(req, io);
+  assert.equal(mute.audio, undefined);
+  assert.ok(!calls.some((a) => a.includes('-vn')));
+  calls.length = 0;
+  const loud = await buildSticker({ ...req, sound: { source: 'other', path: '/musica.mp3', start: 30, duration: 6, name: 'Música' } }, io);
+  assert.equal(loud.audio, '/w/som.m4a');
+  const last = calls[calls.length - 1];
+  assert.ok(last.includes('/musica.mp3') && last.includes('-vn'));
+  // Vídeo sem faixa de som: erro claro, sem figurinha pela metade
+  const deaf: StickerIO = { ...io, ffmpeg: async (args) => {
+    if (args.includes('-vn')) throw new Error('Stream map 0:a:0 matches no streams');
+  } };
+  await assert.rejects(buildSticker({ ...req, sound: { source: 'video', path: '/v.mp4', start: 0, duration: 3, name: 'v' } }, deaf), (e: Error & { code?: string }) => e.code === 'no_sound');
 });

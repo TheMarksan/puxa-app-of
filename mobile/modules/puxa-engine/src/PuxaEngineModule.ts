@@ -42,8 +42,12 @@ declare class PuxaEngineModule extends NativeModule<PuxaEngineEvents> {
   stickerFolderCreate(name: string): Promise<StickerFolder>;
   stickerFolderRename(id: string, name: string): Promise<StickerFolder>;
   stickerFolderDelete(id: string): Promise<boolean>;
-  /** Guarda a figurinha (WebP) na pasta; [poster] é o primeiro quadro em PNG (ícone e lista). */
-  stickerAdd(folderId: string, animated: boolean, webp: string, poster: string, emojis: string[], label: string): Promise<StickerFolder>;
+  /** Guarda a figurinha (WebP) na pasta; [poster] é o primeiro quadro em PNG (ícone e lista); [audio], o som (M4A). */
+  stickerAdd(folderId: string, animated: boolean, webp: string, poster: string, emojis: string[], label: string, audio: string | null): Promise<StickerFolder>;
+  /** Salva a imagem (Pictures/Puxa) e o som (Music/Puxa) com o mesmo nome; devolve as pastas e o nome. */
+  stickerSoundSave(image: string, audio: string, name: string): Promise<{ image: string; audio: string; name: string }>;
+  /** Abre o WhatsApp (ou o Business). */
+  openWhatsApp(): boolean;
   stickerRemove(folderId: string, file: string): Promise<StickerFolder>;
   /** Leva para outra pasta; devolve as duas pastas atualizadas. */
   stickerMove(fromId: string, file: string, toId: string): Promise<StickerFolder[]>;

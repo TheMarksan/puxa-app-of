@@ -373,3 +373,56 @@ export function betterTry(cur: Try, size: number, limit: number): Try | null {
 
 /** Qualidades do WebP parado, da melhor para a mais leve. */
 export const STILL_QUALITIES = [86, 76, 64, 52, 40, 28, 18];
+
+/**
+ * Som da figurinha. O WhatsApp aceita até 10 s de áudio na figurinha com som; o som fica
+ * guardado junto da figurinha (o pacote do WhatsApp ainda vai sem som: o kit de pacotes de
+ * outros apps não tem campo para áudio).
+ */
+export const MAX_SOUND = 10;
+export const MIN_SOUND = 0.5;
+export const DEFAULT_SOUND = 3;
+
+/** "video": o som do próprio vídeo; "other": um áudio escolhido (de um link ou do celular) no lugar dele. */
+export type StickerSoundSource = 'video' | 'other';
+/** Trecho do som: [path] é o vídeo (som do vídeo) ou o áudio escolhido. */
+export type StickerSound = { source: StickerSoundSource; path: string; start: number; duration: number; name: string };
+
+/** Duração do som, entre o mínimo e os 10 s do WhatsApp. */
+export const clampSound = (v: number) => (Number.isFinite(v) ? Math.min(MAX_SOUND, Math.max(MIN_SOUND, v)) : DEFAULT_SOUND);
+
+/**
+ * Corta o som em M4A (AAC estéreo, 44,1 kHz): começa no ponto escolhido, dura até 10 s e some
+ * aos poucos no fim, para não estalar quando repete.
+ */
+export function soundArgs(sound: Pick<StickerSound, 'path' | 'start' | 'duration'>, out: string): string[] {
+  const t = clampSound(sound.duration);
+  const fade = Math.min(0.15, t / 4);
+  return [
+    '-y',
+    '-v',
+    'error',
+    '-ss',
+    n(Math.max(0, sound.start)),
+    '-t',
+    n(t),
+    '-i',
+    sound.path,
+    '-vn',
+    '-map',
+    '0:a:0',
+    '-af',
+    `afade=t=in:st=0:d=0.02,afade=t=out:st=${n(Math.max(0, t - fade))}:d=${n(fade)}`,
+    '-ac',
+    '2',
+    '-ar',
+    '44100',
+    '-c:a',
+    'aac',
+    '-b:a',
+    '128k',
+    '-movflags',
+    '+faststart',
+    out,
+  ];
+}
