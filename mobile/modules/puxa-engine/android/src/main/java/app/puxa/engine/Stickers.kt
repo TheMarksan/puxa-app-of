@@ -25,6 +25,10 @@ import java.io.FileNotFoundException
  *
  * Regras do WhatsApp (github.com/WhatsApp/stickers): WebP 512x512, até 100 KB (parada) ou
  * 500 KB (animada, até 10 s); de 3 a 30 figurinhas por pacote; ícone PNG 96x96 até 50 KB.
+ *
+ * Figurinha com som: o áudio (M4A de até 10 s) fica guardado ao lado do WebP, com o mesmo nome.
+ * O kit de pacotes do WhatsApp ainda não tem campo para áudio, então o pacote vai sem som; o
+ * som segue para o WhatsApp pelo criador de figurinhas dele (imagem + áudio salvos no celular).
  */
 object Stickers {
   const val DEFAULT = "puxa"
@@ -33,7 +37,7 @@ object Stickers {
   const val MIN = 3
   const val TRAY = "tray.png"
 
-  data class Sticker(val file: String, val poster: String, val emojis: List<String>, val label: String, val created: Long)
+  data class Sticker(val file: String, val poster: String, val emojis: List<String>, val label: String, val created: Long, val audio: String = "")
   data class Pack(val id: String, val animated: Boolean, val version: Int, val stickers: List<Sticker>)
   data class Folder(val id: String, val name: String, val created: Long, val still: Pack, val moving: Pack) {
     fun pack(animated: Boolean) = if (animated) moving else still
@@ -72,7 +76,8 @@ object Stickers {
       val file = s.optString("file")
       if (file.isEmpty() || !File(d, file).exists()) return@mapNotNull null
       val emojis = s.optJSONArray("emojis")?.let { e -> (0 until e.length()).map { e.getString(it) } }.orEmpty()
-      Sticker(file, s.optString("poster"), emojis.ifEmpty { listOf("😀") }, s.optString("label"), s.optLong("created"))
+      val audio = s.optString("audio").takeIf { it.isNotEmpty() && File(d, it).exists() }.orEmpty()
+      Sticker(file, s.optString("poster"), emojis.ifEmpty { listOf("😀") }, s.optString("label"), s.optLong("created"), audio)
     }
   }
 
@@ -117,6 +122,7 @@ object Stickers {
             put("emojis", JSONArray(s.emojis))
             put("label", s.label)
             put("created", s.created)
+            if (s.audio.isNotEmpty()) put("audio", s.audio)
           })
         }
       })
@@ -200,7 +206,7 @@ object Stickers {
     "A pasta ${f.name} já tem $MAX figurinhas ${if (animated) "animadas" else "paradas"}, o máximo do WhatsApp. Escolha outra pasta.",
   )
 
-  fun add(ctx: Context, folderId: String, animated: Boolean, webp: File, poster: File, emojis: List<String>, label: String): Folder = synchronized(lock) {
+  fun add(ctx: Context, folderId: String, animated: Boolean, webp: File, poster: File, emojis: List<String>, label: String, audio: File? = null): Folder = synchronized(lock) {
     if (!webp.exists()) throw PuxaException("missing_file", "A figurinha não foi gerada. Tente de novo.")
     val list = read(ctx).toMutableList()
     val i = target(list, folderId)
@@ -211,8 +217,9 @@ object Stickers {
     val name = "s_" + java.lang.Long.toString(System.currentTimeMillis(), 36)
     webp.copyTo(File(d, "$name.webp"), overwrite = true)
     if (poster.exists()) poster.copyTo(File(d, "$name.png"), overwrite = true)
+    val sound = if (audio != null && audio.exists() && audio.length() > 0) "$name.m4a".also { audio.copyTo(File(d, it), overwrite = true) } else ""
     val emoji = emojis.filter { it.isNotBlank() }.take(3).ifEmpty { listOf("😀") }
-    val next = p.copy(version = p.version + 1, stickers = p.stickers + Sticker("$name.webp", "$name.png", emoji, label.take(120), System.currentTimeMillis()))
+    val next = p.copy(version = p.version + 1, stickers = p.stickers + Sticker("$name.webp", "$name.png", emoji, label.take(120), System.currentTimeMillis(), sound))
     tray(ctx, next)
     val nf = f.with(next)
     list[i] = nf
@@ -231,6 +238,7 @@ object Stickers {
       p.stickers.filter { it.file == file }.forEach {
         File(d, it.file).delete()
         File(d, it.poster).delete()
+        if (it.audio.isNotEmpty()) File(d, it.audio).delete()
       }
       val next = p.copy(version = p.version + 1, stickers = p.stickers.filter { it.file != file })
       if (next.stickers.isEmpty()) File(d, TRAY).delete() else tray(ctx, next)
@@ -258,8 +266,10 @@ object Stickers {
     val dd = dir(ctx, dst.id)
     File(sd, s.file).copyTo(File(dd, s.file), overwrite = true)
     File(sd, s.poster).takeIf { it.exists() }?.copyTo(File(dd, s.poster), overwrite = true)
+    if (s.audio.isNotEmpty()) File(sd, s.audio).takeIf { it.exists() }?.copyTo(File(dd, s.audio), overwrite = true)
     File(sd, s.file).delete()
     File(sd, s.poster).delete()
+    if (s.audio.isNotEmpty()) File(sd, s.audio).delete()
     val left = src.copy(version = src.version + 1, stickers = src.stickers.filter { it.file != file })
     if (left.stickers.isEmpty()) File(sd, TRAY).delete() else tray(ctx, left)
     val got = dst.copy(version = dst.version + 1, stickers = (dst.stickers + s).sortedBy { it.created })
@@ -337,6 +347,7 @@ object Stickers {
           "label" to s.label,
           "created" to s.created.toDouble(),
           "animated" to p.animated,
+          "audio" to s.audio.takeIf { it.isNotEmpty() }?.let { File(d, it) }?.takeIf { it.exists() }?.absolutePath,
         )
       }
     }.sortedByDescending { it["created"] as Double }

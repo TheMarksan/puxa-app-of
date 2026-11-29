@@ -18,6 +18,7 @@ import { TextVisual } from '../editor/ui/TextVisual';
 import { bytes, clock } from '../format';
 import { ms } from '../motion';
 import { makeSticker, saveSticker } from '../stickers/device';
+import { saveSoundSticker } from '../stickers/sound';
 import { lastFolderId, MAX_PER_PACK, packOf, putFolder, rememberFolder, roomIn, useFolders } from '../stickers/folders';
 import type { StickerError, StickerResult } from '../stickers/make';
 import {
@@ -27,18 +28,22 @@ import {
   DEFAULT_ANIMATED,
   EMOJIS,
   MAX_ANIMATED,
+  MAX_SOUND,
   MIN_ANIMATED,
   stickerLayout,
   TEXT_COLORS,
   type StickerDesign,
   type StickerKind,
   type StickerShape,
+  type StickerSound as SoundRequest,
 } from '../stickers/sticker';
 import { control, ease, gutter, media, type Palette, radius, space, tabular, text, usePalette } from '../theme';
 import { Button, Press } from './Button';
 import { BusyCard, SendRow } from './ui';
 import { Reveal } from './SheetParts';
 import { SnapSlider } from './SnapSlider';
+import { SoundGuide, type SavedSound } from './SoundGuide';
+import { NO_SOUND, StickerSound, type SoundState } from './StickerSound';
 import { cueAt } from './SendPreview';
 import { Trimmer } from './Trimmer';
 
@@ -116,20 +121,27 @@ export function StickerPanel({ header, kind, player, file, image, size, duration
   const folders = useFolders();
   const [picked, setPicked] = useState<string | null>(null);
   const folder = folders?.find((f) => f.id === (picked ?? lastFolderId(folders))) ?? folders?.[0] ?? null;
+  const [sound, setSound] = useState<SoundState>(NO_SOUND);
+  const [saved, setSaved] = useState<SavedSound | null>(null);
+  const [savingSound, setSavingSound] = useState(false);
+  const videoHasSound = !image && (source?.hasAudio ?? true);
   const live = useRef(range);
   useEffect(() => {
     live.current = range;
   });
 
-  // A figurinha não tem som: o vídeo fica mudo enquanto este painel está aberto
+  // O vídeo fica mudo enquanto este painel está aberto, a não ser que a animada use o som dele
   useEffect(() => {
     if (image) return;
-    mute(player, true);
     return () => {
       mute(player, false);
       player.pause();
     };
   }, [player, image]);
+  const playsVideoSound = kind === 'animated' && sound.mode === 'video';
+  useEffect(() => {
+    if (!image) mute(player, !playsVideoSound);
+  }, [player, image, playsVideoSound]);
 
   // Animada: o trecho toca em repetição, como a figurinha vai ficar
   useEffect(() => {
@@ -157,7 +169,15 @@ export function StickerPanel({ header, kind, player, file, image, size, duration
   }, [kind, player, at, image]);
 
   const length = range.end - range.start;
-  const key = JSON.stringify({ kind, range: kind === 'animated' ? range : null, at: kind === 'still' ? at : null, design, emoji, folder: folder?.id, cap: capCues.length ? [capCues, captions?.style] : null });
+  const soundRequest = (): SoundRequest | null => {
+    if (sound.mode === 'none') return null;
+    if (sound.mode === 'video') {
+      if (kind === 'animated') return { source: 'video', path: file.path, start: range.start, duration: Math.min(MAX_SOUND, length), name: title };
+      return { source: 'video', path: file.path, start: sound.start, duration: sound.end - sound.start, name: title };
+    }
+    return sound.other ? { source: 'other', path: sound.other.path, start: sound.start, duration: sound.end - sound.start, name: sound.other.name } : null;
+  };
+  const key = JSON.stringify({ kind, range: kind === 'animated' ? range : null, at: kind === 'still' ? at : null, design, emoji, folder: folder?.id, cap: capCues.length ? [capCues, captions?.style] : null, sound: soundRequest() });
   const ready = made?.key === key ? made : null;
   const thumb = image ? toUri(file.path) : thumbAt(kind === 'animated' ? range.start : at);
 
@@ -167,6 +187,10 @@ export function StickerPanel({ header, kind, player, file, image, size, duration
     if (ready) return ready;
     if (!size) {
       onError('O vídeo ainda está carregando. Tente de novo em instantes.');
+      return null;
+    }
+    if (sound.mode === 'other' && !sound.other) {
+      onError('Escolha o áudio que vai no lugar do som do vídeo, ou deixe sem som.');
       return null;
     }
     if (folder && roomIn(folder, kind === 'animated') <= 0) {
@@ -184,6 +208,7 @@ export function StickerPanel({ header, kind, player, file, image, size, duration
         start: image ? 0 : kind === 'animated' ? range.start : at,
         duration: kind === 'animated' ? length : 0,
         design,
+        sound: soundRequest(),
       };
       // Com legenda: o trecho é montado antes com a legenda gravada (no recorte, já quadrado,
       // para a legenda caber nele), e a figurinha sai desse vídeo
@@ -247,6 +272,21 @@ export function StickerPanel({ header, kind, player, file, image, size, duration
       } else if (r.error) onError(`O WhatsApp recusou o pacote: ${r.error}`);
     } catch (e) {
       onError((e as Error).message);
+    }
+  };
+
+  // Com som: salva a imagem e o som no celular e mostra o caminho no criador do WhatsApp
+  const withSound = async () => {
+    const m = await create();
+    if (!m?.sticker?.audio) return;
+    setSavingSound(true);
+    try {
+      const r = await saveSoundSticker(m.sticker);
+      setSaved({ ...r, animated: m.sticker.animated });
+    } catch (e) {
+      onError((e as Error).message);
+    } finally {
+      setSavingSound(false);
     }
   };
 
@@ -347,6 +387,19 @@ export function StickerPanel({ header, kind, player, file, image, size, duration
         </View>
         )}
 
+        <StickerSound
+          kind={kind}
+          value={sound}
+          onChange={setSound}
+          videoHasSound={videoHasSound}
+          videoDuration={duration}
+          filmstrip={filmstrip}
+          range={range}
+          at={at}
+          player={image ? null : player}
+          onError={onError}
+        />
+
         <View>
           <Text style={s.label} nativeID="sticker-text-label">
             Texto
@@ -441,9 +494,13 @@ export function StickerPanel({ header, kind, player, file, image, size, duration
         {busy ? (
           <BusyCard label={busy.label} fraction={busy.fraction} onCancel={() => (signal.current.cancelled = true)} />
         ) : (
-          <SendRow label={readyPack?.whatsapp ? 'Já está no WhatsApp' : 'Adicionar ao WhatsApp'} onSend={toWhatsApp} onOther={shareOther} />
+          <>
+            {sound.mode !== 'none' ? <Button tone="soft" size="md" icon="volume-2" label="Com som no WhatsApp" busy={savingSound} onPress={withSound} /> : null}
+            <SendRow label={readyPack?.whatsapp ? 'Já está no WhatsApp' : sound.mode !== 'none' ? 'Adicionar ao pacote' : 'Adicionar ao WhatsApp'} onSend={toWhatsApp} onOther={shareOther} />
+          </>
         )}
       </View>
+      <SoundGuide saved={saved} onClose={() => setSaved(null)} onError={onError} />
     </>
   );
 }

@@ -1,4 +1,5 @@
 import Feather from '@expo/vector-icons/Feather';
+import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import * as Haptics from 'expo-haptics';
 import { useRouter } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -9,6 +10,7 @@ import PuxaEngine, { type StickerFolder, type StickerItem } from '../../modules/
 import { BackButton } from '../components/BackButton';
 import { Button } from '../components/Button';
 import { Reveal } from '../components/SheetParts';
+import { SoundGuide, type SavedSound } from '../components/SoundGuide';
 import { useToast } from '../components/Toasts';
 import { EmptyState, Group, Hairline, IconButton } from '../components/ui';
 import { toUri } from '../editor/media';
@@ -16,6 +18,7 @@ import { bytes } from '../format';
 import { PublishSheet } from '../community/PublishSheet';
 import { dropFolder, folderToWhatsApp, MAX_PER_PACK, packOf, pendingPacks, putFolder, roomIn, useFolders } from '../stickers/folders';
 import { useDeviceSticker } from '../stickers/fromDevice';
+import { saveSoundSticker } from '../stickers/sound';
 import { control, gutter, type Palette, radius, space, tabular, text, usePalette } from '../theme';
 
 /** Uma pasta: as figurinhas (paradas e animadas juntas), o WhatsApp e as ações de cada uma. */
@@ -36,7 +39,12 @@ export function FolderScreen({ id }: { id: string }) {
   const [adding, setAdding] = useState(false);
   const [width, setWidth] = useState(0);
   const [publishing, setPublishing] = useState(false);
+  const [saved, setSaved] = useState<SavedSound | null>(null);
+  const [savingSound, setSavingSound] = useState(false);
   const device = useDeviceSticker();
+  // O som da figurinha escolhida toca aqui (no WhatsApp ele vai pelo criador de figurinhas)
+  const sound = useAudioPlayer(picked?.audio ? { uri: toUri(picked.audio) } : null);
+  const soundStatus = useAudioPlayerStatus(sound);
 
   // Apagar espera alguns segundos (dá para desfazer); a figurinha some da grade na hora
   const [hidden, setHidden] = useState<Set<string>>(() => new Set());
@@ -108,6 +116,24 @@ export function FolderScreen({ id }: { id: string }) {
       toast.show({ title: `Movida para ${to.name}`, tone: 'success' });
     } catch (e) {
       toast.show({ title: 'Não deu para mover', body: (e as Error).message, tone: 'error' });
+    }
+  };
+
+  const listen = () => {
+    Haptics.selectionAsync().catch(() => {});
+    if (soundStatus.playing) sound.pause();
+    else sound.seekTo(0).then(() => sound.play()).catch(() => sound.play());
+  };
+
+  const withSound = async (st: StickerItem) => {
+    setSavingSound(true);
+    try {
+      const r = await saveSoundSticker(st);
+      setSaved({ ...r, animated: st.animated });
+    } catch (e) {
+      toast.show({ title: 'Não deu para salvar a figurinha com som', body: (e as Error).message, tone: 'error' });
+    } finally {
+      setSavingSound(false);
     }
   };
 
@@ -271,13 +297,18 @@ export function FolderScreen({ id }: { id: string }) {
                   style={[s.tile, { width: tile, height: tile, backgroundColor: c.chat }, on && { borderColor: c.accent }]}
                   accessibilityRole="button"
                   accessibilityState={{ selected: on }}
-                  accessibilityLabel={`Figurinha ${st.animated ? 'animada' : 'parada'} ${st.emojis.join(' ')} ${st.label}`}
+                  accessibilityLabel={`Figurinha ${st.animated ? 'animada' : 'parada'}${st.audio ? ' com som' : ''} ${st.emojis.join(' ')} ${st.label}`}
                 >
                   {/* Na grade a animada aparece parada (o primeiro quadro); anima ao tocar nela, embaixo */}
                   <Image resizeMethod="resize" source={{ uri: toUri(st.animated && st.poster ? st.poster : st.path) }} style={StyleSheet.absoluteFill} resizeMode="contain" />
                   {st.animated ? (
                     <View style={s.badge}>
                       <Feather name="repeat" size={12} color={c.onMedia} />
+                    </View>
+                  ) : null}
+                  {st.audio ? (
+                    <View style={[s.badge, s.badgeLeft]}>
+                      <Feather name="volume-2" size={12} color={c.onMedia} />
                     </View>
                   ) : null}
                 </Pressable>
@@ -331,7 +362,8 @@ export function FolderScreen({ id }: { id: string }) {
                   {picked.emojis.join(' ')} {picked.label}
                 </Text>
                 <Text style={s.actionMeta}>
-                  {picked.animated ? 'Animada' : 'Parada'} · {bytes(picked.size)}
+                  {picked.animated ? 'Animada' : 'Parada'}
+                  {picked.audio ? ' com som' : ''} · {bytes(picked.size)}
                 </Text>
               </View>
               <IconButton size={48} icon="share-2" label="Mandar em outro app" onPress={() => share(picked)} />
@@ -339,6 +371,12 @@ export function FolderScreen({ id }: { id: string }) {
               <IconButton size={48} icon="trash-2" label="Apagar figurinha" tint={{ bg: c.dangerSoft, ink: c.danger }} onPress={() => remove(picked)} />
             </View>
           )}
+          {picked.audio && !moving ? (
+            <View style={s.soundRow}>
+              <IconButton size={48} icon={soundStatus.playing ? 'pause' : 'play'} label={soundStatus.playing ? 'Parar o som' : 'Ouvir o som'} onPress={listen} />
+              <Button tone="soft" size="md" icon="volume-2" label="Com som no WhatsApp" busy={savingSound} onPress={() => withSound(picked)} style={s.grow} />
+            </View>
+          ) : null}
         </View>
       ) : toAdd.length ? (
         <View style={[s.actions, { paddingBottom: insets.bottom + space[4] }]}>
@@ -347,6 +385,7 @@ export function FolderScreen({ id }: { id: string }) {
       ) : null}
       {device.sheet}
       <PublishSheet key={folder.id} folder={folder} visible={publishing} onClose={() => setPublishing(false)} />
+      <SoundGuide saved={saved} onClose={() => setSaved(null)} onError={(message) => toast.show({ title: 'Não deu para abrir o WhatsApp', body: message, tone: 'error' })} />
     </View>
   );
 }
@@ -387,6 +426,9 @@ const makeStyles = (c: Palette) =>
     grid: { flexDirection: 'row', flexWrap: 'wrap', gap: space[3] },
     tile: { borderRadius: radius.lg, overflow: 'hidden', borderWidth: 2, borderColor: 'transparent' },
     badge: { position: 'absolute', right: space[2], bottom: space[2], width: 24, height: 24, borderRadius: radius.full, backgroundColor: c.mediaScrim, alignItems: 'center', justifyContent: 'center' },
+    badgeLeft: { right: undefined, left: space[2] },
+    soundRow: { flexDirection: 'row', alignItems: 'center', gap: space[2], marginTop: space[3] },
+    grow: { flex: 1 },
     actions: {
       position: 'absolute',
       left: 0,

@@ -58,7 +58,7 @@ export async function makeSticker(req: StickerRequest, onProgress: (label: strin
 
 /** Guarda na pasta (no pacote do tipo da figurinha: paradas ou animadas). */
 export async function saveSticker(folderId: string, kind: StickerKind, r: StickerResult, emoji: string, label: string): Promise<StickerFolder> {
-  const f = await PuxaEngine.stickerAdd(folderId, kind === 'animated', r.webp, r.poster, [emoji], label);
+  const f = await PuxaEngine.stickerAdd(folderId, kind === 'animated', r.webp, r.poster, [emoji], label, r.audio ?? null);
   putFolder(f);
   rememberFolder(f.id);
   return f;
@@ -69,5 +69,7 @@ async function previewSticker(req: StickerRequest, onProgress: (label: string, f
   onProgress('Montando a figurinha…', null);
   await new Promise((r) => setTimeout(r, 900));
   const thumb = cachedThumb(req.src.path, req.start) ?? '/preview/thumbs/sunset-4.jpg';
-  return { webp: thumb, poster: thumb, size: req.kind === 'animated' ? 312_000 : 64_000, quality: 50, fps: req.kind === 'animated' ? 12 : null, attempts: 1 };
+  // Na prévia o "som" é o próprio arquivo escolhido (o navegador toca o trecho inteiro)
+  const audio = req.sound ? req.sound.path : null;
+  return { webp: thumb, poster: thumb, size: req.kind === 'animated' ? 312_000 : 64_000, quality: 50, fps: req.kind === 'animated' ? 12 : null, attempts: 1, audio };
 }
